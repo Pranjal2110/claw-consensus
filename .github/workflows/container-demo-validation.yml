@@ -1,0 +1,34 @@
+name: Container demo validation
+on: push
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run the real Compose demo twice
+        shell: bash
+        run: |
+          docker compose version
+          docker version --format '{{.Server.Version}}'
+          verify_cleanup() {
+            test -z "$(docker ps -a --filter 'label=com.docker.compose.project' --format '{{.Label "com.docker.compose.project"}}' | grep '^claw-demo-' || true)"
+            test -z "$(docker volume ls --format '{{.Name}}' | grep '^claw-demo-' || true)"
+            test -z "$(docker image ls --format '{{.Repository}}' | grep '^claw-demo-' || true)"
+          }
+          bash demo/containers/run.sh | tee "$RUNNER_TEMP/compose-green.log"
+          grep -F "committers=['HUB-1', 'LAPTOP-2'], escalated-for-reconcile=True" "$RUNNER_TEMP/compose-green.log"
+          verify_cleanup
+          sed -i '/^engine hub tick$/d' demo/containers/run.sh
+          set +e
+          bash demo/containers/run.sh | tee "$RUNNER_TEMP/compose-red.log"
+          demo_status=${PIPESTATUS[0]}
+          set -e
+          test "$demo_status" -eq 1
+          grep -F "committers=['HUB-1', 'LAPTOP-2'], escalated-for-reconcile=False" "$RUNNER_TEMP/compose-red.log"
+          verify_cleanup
+          echo 'Positive, negative and resource cleanup checks passed.'
